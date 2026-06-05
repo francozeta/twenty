@@ -1,10 +1,20 @@
-import { FieldMetadataType } from 'twenty-shared/types';
+import { FieldMetadataType, RelationType } from 'twenty-shared/types';
 
+import { type ObjectMetadataForToolSchema } from 'src/engine/core-modules/record-crud/types/object-metadata-for-tool-schema.type';
+import { generateRecordFilterSchema } from 'src/engine/core-modules/record-crud/zod-schemas/record-filter.zod-schema';
 import { type FieldMetadataEntity } from 'src/engine/metadata-modules/field-metadata/field-metadata.entity';
 import { generateFieldFilterZodSchema } from 'src/engine/core-modules/record-crud/zod-schemas/field-filters.zod-schema';
 
-const fieldOfType = (type: FieldMetadataType, name = 'body') =>
-  ({ type, name }) as FieldMetadataEntity;
+const fieldOfType = (
+  type: FieldMetadataType,
+  name = 'body',
+  settings?: { relationType?: RelationType },
+) =>
+  ({
+    type,
+    name,
+    settings,
+  }) as FieldMetadataEntity;
 
 describe('generateFieldFilterZodSchema', () => {
   describe('TEXT', () => {
@@ -32,9 +42,7 @@ describe('generateFieldFilterZodSchema', () => {
       expect(schema!.parse({ markdown: { ilike: '%hello%' } })).toEqual({
         markdown: { ilike: '%hello%' },
       });
-      expect(schema!.parse({ blocknote: { eq: 'x' } })).toEqual({
-        blocknote: { eq: 'x' },
-      });
+      expect(schema!.parse({ blocknote: { eq: 'x' } })).toEqual({});
     });
 
     it('no longer accepts scalar operators at the composite root', () => {
@@ -57,13 +65,43 @@ describe('generateFieldFilterZodSchema', () => {
 
     it('filters by the related record id and rejects text operators', () => {
       const schema = generateFieldFilterZodSchema(
-        fieldOfType(FieldMetadataType.MORPH_RELATION, 'targetPerson'),
+        fieldOfType(FieldMetadataType.MORPH_RELATION, 'targetPerson', {
+          relationType: RelationType.MANY_TO_ONE,
+        }),
       );
 
       expect(schema).not.toBeNull();
       expect(schema!.parse({ eq: uuid })).toEqual({ eq: uuid });
       // `ilike` is not a valid operator for a relation id — stripped.
       expect(schema!.parse({ ilike: '%Tom%' })).toEqual({});
+    });
+
+    it('does not expose filters for one-to-many morph relations', () => {
+      const schema = generateFieldFilterZodSchema(
+        fieldOfType(FieldMetadataType.MORPH_RELATION, 'targetPerson', {
+          relationType: RelationType.ONE_TO_MANY,
+        }),
+      );
+
+      expect(schema).toBeNull();
+    });
+
+    it('keys many-to-one morph relations by their join column', () => {
+      const { filterShape } = generateRecordFilterSchema(
+        {
+          fields: [
+            {
+              ...fieldOfType(FieldMetadataType.MORPH_RELATION, 'targetPerson', {
+                relationType: RelationType.MANY_TO_ONE,
+              }),
+              isSystem: false,
+            },
+          ],
+        } as ObjectMetadataForToolSchema,
+      );
+
+      expect(filterShape.targetPerson).toBeUndefined();
+      expect(filterShape.targetPersonId).toBeDefined();
     });
   });
 });
